@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>宇宙學粒子網格模擬 Particle-Mesh Cosmology</title>
+<style>
+:root{--bg:#070b18;--panel:#101830;--panel2:#162040;--ink:#e8ecff;--mut:#9aa7d0;--acc:#ffb347;--acc2:#6ee7ff;--line:#2a3766}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1000px 600px at 80% -10%,#1d2a5e,var(--bg));color:var(--ink);font-family:system-ui,"Noto Sans TC",sans-serif;line-height:1.55}
+header,main,footer{max-width:1080px;margin:auto;padding:16px}h1{margin:.2em 0;font-size:clamp(1.5rem,4vw,2.3rem)}h2{font-size:1.1rem;margin:.2em 0 .5em}
+.sub{color:var(--mut)}.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:860px){.grid{grid-template-columns:1.55fr 1fr}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+canvas{width:100%;height:auto;display:block;background:#04060f;border-radius:10px;border:1px solid var(--line)}
+label{display:block;font-size:.9rem;color:var(--mut);margin-top:10px}label b{color:var(--ink);float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:8px;border-radius:8px;background:#0b1228;color:var(--ink);border:1px solid var(--line)}
+button{background:var(--acc);border:0;border-radius:9px;padding:9px 13px;font-weight:700;cursor:pointer;margin:4px 4px 4px 0}
+button.ghost{background:#22305e;color:var(--ink)}button:active{transform:translateY(1px)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}.stat{background:#0b1228;border:1px solid var(--line);border-radius:10px;padding:8px}
+.stat span{display:block;color:var(--mut);font-size:.78rem}.stat strong{font-size:1.05rem;color:var(--acc2)}
+table{width:100%;border-collapse:collapse;font-size:.88rem}td,th{border-bottom:1px solid var(--line);padding:5px;text-align:left}
+.note{font-size:.86rem;color:var(--mut)}footer{color:var(--mut);font-size:.85rem;border-top:1px solid var(--line)}
+.eq{font-family:Georgia,serif;background:#0b1228;border-radius:8px;padding:8px 10px;overflow-x:auto;white-space:nowrap}
+</style>
+</head>
+<body>
+<header>
+<h1>🌌 宇宙學粒子網格模擬</h1>
+<p class="sub">Particle-Mesh (PM) Cosmology — 在膨脹的共動座標（comoving coordinates）中，以 CIC 質量分配 + FFT 求解 Poisson 方程，演化 N-body 粒子，看宇宙網（cosmic web）如何形成。</p>
+</header>
+<main>
+<div class="grid">
+<section class="card">
+<h2>共動盒子（週期邊界，2D 示意）</h2>
+<canvas id="cv" width="640" height="640" aria-label="粒子分布圖"></canvas>
+<div>
+<button id="playBtn">▶ 播放演化</button>
+<button id="stepBtn" class="ghost">單步 Δa</button>
+<button id="resetBtn" class="ghost">↺ 重置初始條件</button>
+<button id="viewBtn" class="ghost">切換：密度場</button>
+</div>
+<div class="stats">
+<div class="stat"><span>尺度因子 a</span><strong id="stA">–</strong></div>
+<div class="stat"><span>紅移 z = 1/a − 1</span><strong id="stZ">–</strong></div>
+<div class="stat"><span>密度對比 rms δ</span><strong id="stRms">–</strong></div>
+<div class="stat"><span>最大 δ（網格）</span><strong id="stMax">–</strong></div>
+<div class="stat"><span>總質量（CIC，應守恆）</span><strong id="stMass">–</strong></div>
+<div class="stat"><span>步數</span><strong id="stStep">0</strong></div>
+</div>
+<p class="note">亮點為粒子（或密度場）。初始為 Zel'dovich 近似位移的高斯隨機場；重力使物質沿絲狀結構（filaments）流入節點（nodes），空洞（voids）變空——這就是宇宙網。2D、64×64 網格為教學模型示意，真實模擬為 3D 且解析度高得多。</p>
+</section>
+<section>
+<div class="card">
+<h2>參數與預設</h2>
+<label>預設情境</label>
+<select id="preset">
+<option value="cdm">冷暗物質 CDM（標準）</option>
+<option value="hdm">熱暗物質 HDM（小尺度被抹平）</option>
+<option value="lowom">低 Ω<sub>m</sub>（膨脹主導、結構凍結）</option>
+<option value="strong">強漲落（快速塌縮）</option>
+</select>
+<label>物質密度 Ω<sub>m</sub> <b id="omVal"></b></label>
+<input type="range" id="om" min="0.05" max="1" step="0.01" value="0.3">
+<label>初始漲落振幅 σ（位移尺度） <b id="ampVal"></b></label>
+<input type="range" id="amp" min="0.2" max="2.5" step="0.05" value="1">
+<label>功率譜斜率 n（P(k) ∝ k<sup>n</sup>） <b id="nVal"></b></label>
+<input type="range" id="nspec" min="-2.5" max="1" step="0.1" value="-1">
+<label>平滑尺度（格）— 模擬自由流抹平 <b id="smVal"></b></label>
+<input type="range" id="smooth" min="0" max="6" step="0.5" value="0">
+<label>每幀步數（演化速度） <b id="spVal"></b></label>
+<input type="range" id="speed" min="1" max="10" step="1" value="2">
+<p class="note">改 Ω<sub>m</sub> 即時生效；振幅／斜率／平滑需重置初始條件。</p>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>PM 演算法（每一步）</h2>
+<div class="eq">1. CIC 分配： ρ(x) → δ = ρ/ρ̄ − 1</div>
+<div class="eq">2. FFT： ∇²φ = (3/2)Ω<sub>m</sub> δ / a ⇒ φ̂(k) = −(3/2)Ω<sub>m</sub>δ̂/(a k²)</div>
+<div class="eq">3. 力： F = −∇φ（頻域微分）→ CIC 內插回粒子</div>
+<div class="eq">4. 共動運動方程（教學模型近似積分）</div>
+<table>
+<tr><th>項目</th><th>設定</th></tr>
+<tr><td>網格</td><td>64 × 64（自製 radix-2 FFT）</td></tr>
+<tr><td>粒子</td><td>4,096（64×64 晶格 + Zel'dovich 位移）</td></tr>
+<tr><td>邊界</td><td>週期（periodic）</td></tr>
+<tr><td>背景</td><td>平坦 ΛCDM：E(a)=√(Ω<sub>m</sub>a<sup>−3</sup>+1−Ω<sub>m</sub>)</td></tr>
+</table>
+<p class="note">成長率近似 f ≈ Ω<sub>m</sub>(a)<sup>0.55</sup>。力解析度受網格限制（PM 本質），近距離二體散射被軟化——這正是 PM 與 Tree/PP 方法的取捨。</p>
+</div>
+</section>
+</div>
+</main>
+<footer>
+<p>免責聲明：本頁為非營利教育用途之教學模型／示意模擬（2D、簡化積分與單位），結果為近似，不代表真實宇宙學 N-body 模擬精度，亦不構成任何專業建議。</p>
+</footer>
+<script>
+(function(){
+"use strict";
+var N=64, NP=4096;
+// ---------- seeded RNG (mulberry32) ----------
+function makeRng(seed){var s=seed>>>0;return function(){s=(s+0x6D2B79F5)>>>0;var t=s;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);return ((t^(t>>>14))>>>0)/4294967296;};}
+function gauss(rng){var u=0,v=0;while(u===0)u=rng();while(v===0)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+// ---------- own radix-2 FFT (iterative Cooley-Tukey) ----------
+function fft1d(re,im,inverse){
+  var n=re.length,i,j,k,len,ang,wr,wi,ur,ui,vr,vi,tr,ti;
+  for(i=1,j=0;i<n;i++){var bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;
+    if(i<j){tr=re[i];re[i]=re[j];re[j]=tr;ti=im[i];im[i]=im[j];im[j]=ti;}}
+  for(len=2;len<=n;len<<=1){
+    ang=(inverse?2:-2)*Math.PI/len; wr=Math.cos(ang); wi=Math.sin(ang);
+    for(i=0;i<n;i+=len){ur=1;ui=0;
+      for(k=0;k<len/2;k++){
+        var a=i+k,b=i+k+len/2;
+        vr=re[b]*ur-im[b]*ui; vi=re[b]*ui+im[b]*ur;
+        re[b]=re[a]-vr; im[b]=im[a]-vi; re[a]+=vr; im[a]+=vi;
+        tr=ur*wr-ui*wi; ui=ur*wi+ui*wr; ur=tr;
+      }}}
+  if(inverse){for(i=0;i<n;i++){re[i]/=n;im[i]/=n;}}
+  return {re:re,im:im};
+}
+function fft2d(re,im,n,inverse){
+  var x,y,rowR,rowI;
+  for(y=0;y<n;y++){rowR=new Float64Array(n);rowI=new Float64Array(n);
+    for(x=0;x<n;x++){rowR[x]=re[y*n+x];rowI[x]=im[y*n+x];}
+    fft1d(rowR,rowI,inverse);
+    for(x=0;x<n;x++){re[y*n+x]=rowR[x];im[y*n+x]=rowI[x];}}
+  for(x=0;x<n;x++){rowR=new Float64Array(n);rowI=new Float64Array(n);
+    for(y=0;y<n;y++){rowR[y]=re[y*n+x];rowI[y]=im[y*n+x];}
+    fft1d(rowR,rowI,inverse);
+    for(y=0;y<n;y++){re[y*n+x]=rowR[y];im[y*n+x]=rowI[y];}}
+  return {re:re,im:im};
+}
+function waveNum(i,n){return i<=n/2?i:i-n;} // cycles per box
+// ---------- CIC mass assignment ----------
+function cicAssign(px,py,n){
+  var rho=new Float64Array(n*n);
+  for(var p=0;p<px.length;p++){
+    var gx=((px[p]%n)+n)%n, gy=((py[p]%n)+n)%n;
+    var ix=Math.floor(gx), iy=Math.floor(gy);
+    var fx=gx-ix, fy=gy-iy;
+    var ix1=(ix+1)%n, iy1=(iy+1)%n;
+    rho[iy*n+ix]+=(1-fx)*(1-fy); rho[iy*n+ix1]+=fx*(1-fy);
+    rho[iy1*n+ix]+=(1-fx)*fy;   rho[iy1*n+ix1]+=fx*fy;
+  }
+  return rho;
+}
+function cicSample(field,px,py,n){
+  var out=new Float64Array(px.length);
+  for(var p=0;p<px.length;p++){
+    var gx=((px[p]%n)+n)%n, gy=((py[p]%n)+n)%n;
+    var ix=Math.floor(gx), iy=Math.floor(gy);
+    var fx=gx-ix, fy=gy-iy, ix1=(ix+1)%n, iy1=(iy+1)%n;
+    out[p]=field[iy*n+ix]*(1-fx)*(1-fy)+field[iy*n+ix1]*fx*(1-fy)
+          +field[iy1*n+ix]*(1-fx)*fy+field[iy1*n+ix1]*fx*fy;
+  }
+  return out;
+}
+// ---------- Poisson solve: laplacian(phi)=sourceCoeff*delta, spectral ----------
+// delta: Float64Array n*n (mean~0). Returns phi, fx=-dphi/dx, fy=-dphi/dy (grid units, box=n)
+function solvePoisson(delta,n,coeff){
+  if(coeff===undefined)coeff=1;
+  var re=Float64Array.from(delta), im=new Float64Array(n*n);
+  fft2d(re,im,n,false);
+  var phR=new Float64Array(n*n), phI=new Float64Array(n*n);
+  var fxR=new Float64Array(n*n), fxI=new Float64Array(n*n);
+  var fyR=new Float64Array(n*n), fyI=new Float64Array(n*n);
+  for(var iy=0;iy<n;iy++)for(var ix=0;ix<n;ix++){
+    var kx=2*Math.PI*waveNum(ix,n)/n, ky=2*Math.PI*waveNum(iy,n)/n;
+    var k2=kx*kx+ky*ky, idx=iy*n+ix;
+    if(k2===0){phR[idx]=0;phI[idx]=0;continue;}
+    // phi_hat = -coeff*delta_hat/k2
+    phR[idx]=-coeff*re[idx]/k2; phI[idx]=-coeff*im[idx]/k2;
+    // fx = -dphi/dx -> -i kx phi_hat ; fy = -i ky phi_hat
+    fxR[idx]= kx*phI[idx]; fxI[idx]=-kx*phR[idx];
+    fyR[idx]= ky*phI[idx]; fyI[idx]=-ky*phR[idx];
+  }
+  fft2d(phR,phI,n,true); fft2d(fxR,fxI,n,true); fft2d(fyR,fyI,n,true);
+  return {phi:phR,fx:fxR,fy:fyR};
+}
+function densityContrast(px,py,n){
+  var rho=cicAssign(px,py,n), mean=px.length/(n*n), delta=new Float64Array(n*n), mass=0;
+  for(var i=0;i<n*n;i++){mass+=rho[i];delta[i]=rho[i]/mean-1;}
+  return {rho:rho,delta:delta,mass:mass,mean:mean};
+}
+// ---------- initial conditions: Gaussian field + Zel'dovich ----------
+function initSim(opts){
+  opts=opts||{};
+  var n=opts.n||N, amp=(opts.amp!==undefined?opts.amp:1),
+      nspec=(opts.nspec!==undefined?opts.nspec:-1),
+      smooth=opts.smooth||0, omegaM=(opts.omegaM!==undefined?opts.omegaM:0.3),
+      a0=opts.a0||0.1, seed=opts.seed||12345;
+  var rng=makeRng(seed);
+  // delta_hat with P(k) ~ k^nspec, gaussian smoothing exp(-k^2 sigma^2/2)
+  var dR=new Float64Array(n*n), dI=new Float64Array(n*n);
+  for(var iy=0;iy<n;iy++)for(var ix=0;ix<n;ix++){
+    var kx=waveNum(ix,n), ky=waveNum(iy,n), k=Math.sqrt(kx*kx+ky*ky), idx=iy*n+ix;
+    if(k===0)continue;
+    var pk=Math.pow(k,nspec);
+    var s=Math.sqrt(pk/2);
+    dR[idx]=gauss(rng)*s; dI[idx]=gauss(rng)*s;
+  }
+  // enforce Hermitian symmetry so field is real: delta(-k)=conj(delta(k))
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var mx=(n-x)%n, my=(n-y)%n;
+    if(my*n+mx>y*n+x){var a1=y*n+x,b1=my*n+mx;
+      var ar=(dR[a1]+dR[b1])/2, ai=(dI[a1]-dI[b1])/2;
+      dR[a1]=ar;dI[a1]=ai;dR[b1]=ar;dI[b1]=-ai;}
+  }
+  // normalize: rms of delta (real space) -> amp*0.55 at a0 (linear growth folded in)
+  var tR=Float64Array.from(dR), tI=Float64Array.from(dI);
+  fft2d(tR,tI,n,true);
+  var rms=0,i; for(i=0;i<n*n;i++)rms+=tR[i]*tR[i]; rms=Math.sqrt(rms/(n*n));
+  var scale=(rms>0)?(amp*0.55)/rms:0;
+  for(i=0;i<n*n;i++){dR[i]*=scale;dI[i]*=scale;}
+  // free-streaming smoothing applied AFTER normalization (HDM erases small scales)
+  if(smooth>0){for(iy=0;iy<n;iy++)for(ix=0;ix<n;ix++){
+    var kk=2*Math.PI*Math.sqrt(waveNum(ix,n)*waveNum(ix,n)+waveNum(iy,n)*waveNum(iy,n))/n;
+    var filt=Math.exp(-kk*kk*smooth*smooth/2), idf=iy*n+ix;
+    dR[idf]*=filt; dI[idf]*=filt;}}
+  // Zel'dovich displacement psi: psi_hat = i k/k^2 * delta_hat (grid units), x=q+psi
+  var pxR=new Float64Array(n*n),pxI=new Float64Array(n*n),pyR=new Float64Array(n*n),pyI=new Float64Array(n*n);
+  for(iy=0;iy<n;iy++)for(ix=0;ix<n;ix++){
+    var kx2=2*Math.PI*waveNum(ix,n)/n, ky2=2*Math.PI*waveNum(iy,n)/n, k2=kx2*kx2+ky2*ky2, id2=iy*n+ix;
+    if(k2===0)continue;
+    // i*kx/k2 * (dR+i dI) = (-kx*dI + i kx*dR)/k2
+    pxR[id2]=-kx2*dI[id2]/k2; pxI[id2]=kx2*dR[id2]/k2;
+    pyR[id2]=-ky2*dI[id2]/k2; pyI[id2]=ky2*dR[id2]/k2;
+  }
+  fft2d(pxR,pxI,n,true); fft2d(pyR,pyI,n,true);
+  var np=n*n, px=new Float64Array(np), py=new Float64Array(np),
+      vx=new Float64Array(np), vy=new Float64Array(np);
+  var f=growthRate(a0,omegaM);
+  for(iy=0;iy<n;iy++)for(ix=0;ix<n;ix++){
+    var id3=iy*n+ix;
+    px[id3]=ix+0.5+pxR[id3]; py[id3]=iy+0.5+pyR[id3];
+    vx[id3]=f*pxR[id3]/a0*0.1; vy[id3]=f*pyR[id3]/a0*0.1; // dx/da ~ f*psi/a (scaled teaching units)
+  }
+  var st={n:n,px:px,py:py,vx:vx,vy:vy,a:a0,omegaM:omegaM,amp:amp,nspec:nspec,smooth:smooth,steps:0,delta:null,mass:np};
+  updateDensity(st);
+  return st;
+}
+function hubbleE(a,omegaM){return Math.sqrt(omegaM/Math.pow(a,3)+(1-omegaM));}
+function omegaMOfA(a,omegaM){var e=hubbleE(a,omegaM);return omegaM/Math.pow(a,3)/(e*e);}
+function growthRate(a,omegaM){return Math.pow(omegaMOfA(a,omegaM),0.55);}
+function updateDensity(st){
+  var d=densityContrast(st.px,st.py,st.n);
+  st.delta=d.delta; st.mass=d.mass;
+  var rms=0,mx=-Infinity;
+  for(var i=0;i<d.delta.length;i++){rms+=d.delta[i]*d.delta[i];if(d.delta[i]>mx)mx=d.delta[i];}
+  st.deltaRms=Math.sqrt(rms/d.delta.length); st.deltaMax=mx;
+  return d;
+}
+// One leapfrog-ish step in scale factor a (teaching-model comoving integration).
+// d2x/da2 + (3/a + E'/E) dx/da = F * C / (a^3 E^2),  F=-grad phi, lap phi=(3/2)Om*delta
+var FORCE_C=6.0;
+function stepSim(st,da){
+  da=da||0.004;
+  var a=st.a, om=st.omegaM, e=hubbleE(a,om);
+  var d=updateDensity(st);
+  var sol=solvePoisson(d.delta,st.n,1.5*om);
+  var ax=cicSample(sol.fx,st.px,st.py,st.n);
+  var ay=cicSample(sol.fy,st.px,st.py,st.n);
+  var kick=FORCE_C*da/(Math.pow(a,3)*e*e)*Math.pow(a,2); // = FORCE_C*da/(a*E^2)
+  var damp=1/(1+(2.2/a)*da*0.35); // Hubble drag (scaled)
+  for(var p=0;p<st.px.length;p++){
+    st.vx[p]=(st.vx[p]+ax[p]*kick)*damp;
+    st.vy[p]=(st.vy[p]+ay[p]*kick)*damp;
+    st.px[p]=((st.px[p]+st.vx[p]*da*8)%st.n+st.n)%st.n;
+    st.py[p]=((st.py[p]+st.vy[p]*da*8)%st.n+st.n)%st.n;
+  }
+  st.a=a+da; st.steps++;
+  updateDensity(st);
+  return st;
+}
+// ---------- UI ----------
+var PRESETS={
+  cdm:{omegaM:0.3,amp:1,nspec:-1,smooth:0},
+  hdm:{omegaM:0.3,amp:1,nspec:-1,smooth:3},
+  lowom:{omegaM:0.08,amp:1,nspec:-1,smooth:0},
+  strong:{omegaM:0.6,amp:1.9,nspec:-0.6,smooth:0}
+};
+var state=null, playing=false, viewDensity=false, timer=null;
+function $(id){return document.getElementById(id);}
+function readOpts(){return {omegaM:parseFloat($("om").value),amp:parseFloat($("amp").value),
+  nspec:parseFloat($("nspec").value),smooth:parseFloat($("smooth").value)};}
+function syncLabels(){
+  $("omVal").textContent=parseFloat($("om").value).toFixed(2);
+  $("ampVal").textContent=parseFloat($("amp").value).toFixed(2);
+  $("nVal").textContent=parseFloat($("nspec").value).toFixed(1);
+  $("smVal").textContent=parseFloat($("smooth").value).toFixed(1);
+  $("spVal").textContent=$("speed").value;
+}
+function draw(){
+  var cv=$("cv"); if(!cv)return;
+  var ctx=null; try{ctx=cv.getContext&&cv.getContext("2d");}catch(e){ctx=null;}
+  $("stA").textContent=state.a.toFixed(3);
+  $("stZ").textContent=(1/state.a-1).toFixed(2);
+  $("stRms").textContent=state.deltaRms.toFixed(3);
+  $("stMax").textContent=state.deltaMax.toFixed(2);
+  $("stMass").textContent=state.mass.toFixed(1)+" / "+state.px.length;
+  $("stStep").textContent=state.steps;
+  if(!ctx)return;
+  var W=cv.width,H=cv.height,n=state.n;
+  ctx.fillStyle="#04060f";ctx.fillRect(0,0,W,H);
+  if(viewDensity){
+    var cell=W/n;
+    for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+      var d=state.delta[y*n+x], t=Math.max(0,Math.min(1,(Math.log1p(Math.max(d,-0.99))+0.7)/2.6));
+      ctx.fillStyle="rgb("+Math.round(10+245*t)+","+Math.round(16+150*t*t)+","+Math.round(50+120*(1-t))+")";
+      ctx.fillRect(x*cell,y*cell,cell+1,cell+1);
+    }
+  }else{
+    ctx.fillStyle="rgba(255,205,130,0.85)";
+    for(var p=0;p<state.px.length;p++){
+      ctx.fillRect(state.px[p]/n*W-1,state.py[p]/n*H-1,2,2);
+    }
+  }
+}
+function reset(){state=initSim(readOpts());syncLabels();draw();return state;}
+function applyPreset(name){
+  var p=PRESETS[name]; if(!p)return null;
+  $("om").value=p.omegaM;$("amp").value=p.amp;$("nspec").value=p.nspec;$("smooth").value=p.smooth;
+  $("preset").value=name; return reset();
+}
+function stepUI(){var s=parseInt($("speed").value,10)||1;for(var i=0;i<s;i++)stepSim(state,0.004);draw();return state;}
+function setPlaying(on){
+  playing=!!on; $("playBtn").textContent=playing?"⏸ 暫停":"▶ 播放演化";
+  if(timer){clearInterval(timer);timer=null;}
+  if(playing&&typeof setInterval!=="undefined")timer=setInterval(stepUI,50);
+  return playing;
+}
+function bind(){
+  ["om","amp","nspec","smooth","speed"].forEach(function(id){
+    $(id).addEventListener("input",function(){syncLabels();if(id==="om"&&state)state.omegaM=parseFloat($("om").value);});
+  });
+  $("preset").addEventListener("change",function(){applyPreset($("preset").value);});
+  $("playBtn").addEventListener("click",function(){setPlaying(!playing);});
+  $("stepBtn").addEventListener("click",function(){stepSim(state,0.004);draw();});
+  $("resetBtn").addEventListener("click",function(){setPlaying(false);reset();});
+  $("viewBtn").addEventListener("click",function(){viewDensity=!viewDensity;
+    $("viewBtn").textContent=viewDensity?"切換：粒子":"切換：密度場";draw();});
+}
+bind(); reset();
+window.__app={fft1d:fft1d,fft2d:fft2d,cicAssign:cicAssign,cicSample:cicSample,
+  solvePoisson:solvePoisson,densityContrast:densityContrast,initSim:initSim,stepSim:stepSim,
+  updateDensity:updateDensity,hubbleE:hubbleE,growthRate:growthRate,omegaMOfA:omegaMOfA,
+  applyPreset:applyPreset,reset:reset,stepUI:stepUI,setPlaying:setPlaying,PRESETS:PRESETS,
+  get state(){return state;},N:N,NP:NP};
+})();
+</script>
+</body>
+</html>
